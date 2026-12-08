@@ -1,8 +1,24 @@
 # Changelog
 
+[Français](CHANGELOG.fr.md)
+
 All notable changes to `phil/benefit-deliverables` will be documented in this file.
 
 Updates should follow the [Keep a CHANGELOG](https://keepachangelog.com/) principles.
+
+## 0.1.1-alpha - 2026-12-08
+
+### Security
+
+- Requires `phil/address` 0.1.1-alpha, whose `DataImporter` no longer deletes the files a symbolic link points to;
+  earlier versions are no longer accepted.
+
+### Changed
+
+- `Export\ShippingExports::export()` identifies an export by a UUID v7 from `symfony/uid`, now required, in lower-case
+  RFC 9562 form (36 characters, ordered by creation time) instead of 32 random hexadecimal digits; an `ExportJournal`
+  and an `ExportFileStore` keep 36 characters. `ExportRecord::isId()` and the download links still accept the 32
+  digits of an export made before, `ExportRecord::ID` giving the pattern of both.
 
 ## 0.1.0-alpha - 2026-11-27
 
