@@ -14,6 +14,7 @@ use Phil\BenefitDeliverables\Exception\InvalidDeliverable;
 use Phil\BenefitDeliverables\Export\DownloadLinks;
 use Phil\BenefitDeliverables\Export\ExportCounts;
 use Phil\BenefitDeliverables\Export\ExportResult;
+use Phil\BenefitDeliverables\Export\ExportStatus;
 use Phil\BenefitDeliverables\Export\ShippingExports;
 use Phil\BenefitDeliverables\Period;
 use Phil\BenefitDeliverables\Tests\Support\InMemoryAddresses;
@@ -23,6 +24,7 @@ use Phil\BenefitDeliverables\Tests\Support\InMemoryFiles;
 use Phil\BenefitDeliverables\Tests\Support\InMemoryJournal;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 #[CoversClass(ShippingExports::class)]
 #[CoversClass(ExportCounts::class)]
@@ -89,6 +91,7 @@ final class ShippingExportsTest extends TestCase
         $record = $result->record;
 
         self::assertSame([$record->id => $record], $this->journal->records);
+        self::assertSame(ExportStatus::Written, $record->status);
         self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $record->id);
         self::assertSame(['2026-11', 'postcard', 'staff-1', 2, 1], [$record->period->name, $record->benefit, $record->requestedBy, $record->rows, $record->withoutAddress]);
         self::assertEquals($this->at, $record->createdAt);
@@ -144,8 +147,103 @@ final class ShippingExportsTest extends TestCase
         try {
             $this->exports()->export($this->period, 'credits', 'staff-1', $this->at);
         } finally {
-            self::assertSame([], $this->journal->records);
+            $reservation = array_first($this->journal->records);
+            self::assertCount(1, $this->journal->records);
+            self::assertSame([0, 0, 'staff-1', ExportStatus::Refused], [$reservation?->rows, $reservation?->withoutAddress, $reservation?->requestedBy, $reservation?->status]);
+            self::assertEquals($this->at, $reservation?->fileErasedAt);
+            self::assertEquals($this->at->modify('+1 hour'), $reservation?->expiresAt);
+            self::assertSame([], $this->files->files);
+            self::assertSame([], $this->journal->erasures);
         }
+    }
+
+    public function testAFileWhoseExportStoppedBeforeItsRecordExpiresAllTheSame(): void
+    {
+        $exports = $this->exports();
+        $this->journal->refuseCounted = true;
+
+        try {
+            $exports->export($this->period, 'postcard', 'staff-1', $this->at);
+            self::fail('The export was recorded.');
+        } catch (RuntimeException $runtimeException) {
+            self::assertSame('The journal is gone.', $runtimeException->getMessage());
+        }
+
+        $id = array_key_first($this->files->files);
+        self::assertIsString($id);
+        self::assertSame(0, $this->journal->records[$id]->rows);
+        self::assertSame(ExportStatus::Reserved, $this->journal->records[$id]->status);
+        self::assertEquals($this->at->modify('+1 hour'), $this->journal->records[$id]->expiresAt);
+
+        self::assertSame(1, $exports->purge($this->at->modify('+1 hour +1 second')));
+        self::assertSame([], $this->files->files);
+        self::assertEquals($this->at->modify('+1 hour +1 second'), $this->journal->records[$id]->fileErasedAt);
+    }
+
+    public function testThePurgeErasesAnyFileOlderThanTheLongestLife(): void
+    {
+        $exports = $this->exports();
+        $kept = $exports->export($this->period, 'postcard', 'staff-1', $this->at);
+        $this->journal->fileErased($kept->record->id, $this->at);
+        $this->files->write('0123456789abcdef0123456789abcdef', static function (): void {});
+        $this->files->now = $this->at->modify('+1 second');
+        $this->files->write('fedcba9876543210fedcba9876543210', static function (): void {});
+
+        self::assertSame(0, $exports->purge($this->at->modify('+1 day')));
+        self::assertSame(2, $exports->purge($this->at->modify('+1 day +1 second')));
+        self::assertSame([$kept->record->id, '0123456789abcdef0123456789abcdef'], $this->files->deleted);
+        self::assertSame([$kept->record->id, $kept->record->id], $this->journal->erasures);
+        self::assertEquals($this->at, $this->journal->records[$kept->record->id]->fileErasedAt);
+        self::assertSame(1, $exports->purge($this->at->modify('+1 day +2 seconds')));
+        self::assertSame([], $this->files->files);
+    }
+
+    public function testThePurgeErasesFilesOlderThanTheThresholdGiven(): void
+    {
+        $exports = new ShippingExports(new Checklist($this->entitlements, $this->deliveries), $this->addresses, $this->journal, $this->files, $this->links, eraseFilesOlderThanSeconds: 3 * 86_400);
+        $this->files->write('0123456789abcdef0123456789abcdef', static function (): void {});
+
+        self::assertSame(0, $exports->purge($this->at->modify('+3 days')));
+        self::assertSame(1, $exports->purge($this->at->modify('+3 days +1 second')));
+        self::assertSame([], $this->files->files);
+    }
+
+    public function testThePurgeThresholdIsBounded(): void
+    {
+        $checklist = new Checklist($this->entitlements, $this->deliveries);
+        $shortest = new ShippingExports($checklist, $this->addresses, $this->journal, $this->files, $this->links, 600, eraseFilesOlderThanSeconds: 600);
+        $this->files->write('0123456789abcdef0123456789abcdef', static function (): void {});
+        self::assertSame(0, $shortest->purge($this->at->modify('+600 seconds')));
+        self::assertSame(1, $shortest->purge($this->at->modify('+601 seconds')));
+        new ShippingExports($checklist, $this->addresses, $this->journal, $this->files, $this->links, eraseFilesOlderThanSeconds: 2_592_000);
+
+        $refused = 0;
+
+        foreach ([[600, 599], [3_600, 3_599], [3_600, 2_592_001]] as [$ttl, $threshold]) {
+            try {
+                new ShippingExports($checklist, $this->addresses, $this->journal, $this->files, $this->links, $ttl, eraseFilesOlderThanSeconds: $threshold);
+                self::fail(\sprintf('%d seconds were taken for an export of %d.', $threshold, $ttl));
+            } catch (InvalidDeliverable $invalidDeliverable) {
+                self::assertSame('The purge erases files older than the life of an export, 30 days at most.', $invalidDeliverable->getMessage());
+                ++$refused;
+            }
+        }
+
+        self::assertSame(3, $refused);
+    }
+
+    public function testThePurgeReconcilesWithinItsLimit(): void
+    {
+        $exports = $this->exports();
+        $exports->export($this->period, 'postcard', 'staff-1', $this->at);
+
+        $this->files->write('0123456789abcdef0123456789abcdef', static function (): void {});
+        $this->files->write('fedcba9876543210fedcba9876543210', static function (): void {});
+        $this->files->write('00000000000000000000000000000000', static function (): void {});
+
+        self::assertSame(3, $exports->purge($this->at->modify('+2 days'), 3));
+        self::assertSame([2], $this->files->limits);
+        self::assertCount(1, $this->files->files);
     }
 
     public function testTheRowsAreBounded(): void
@@ -251,6 +349,7 @@ final class ShippingExportsTest extends TestCase
         self::assertSame(1, $exports->purge($this->at->modify('+1 day'), 1));
         self::assertSame(0, $exports->purge($this->at->modify('+1 day')));
         self::assertSame([1, 1, 500], $this->journal->limits);
+        self::assertSame([500], $this->files->limits);
 
         $this->expectException(InvalidDeliverable::class);
         $this->expectExceptionMessageIsOrContains('A purge reads one export or more.');

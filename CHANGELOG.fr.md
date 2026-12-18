@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=d48b977b31fc0970cd4b63a13336acc6e14d9ca3c311427a93fede3b18410f3c -->
+<!-- phil-dev source-sha256=65f310638744a5eca2b04a72a130b96dc01086d976fa2e83cf6a2fff4153090b -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,47 @@
 Tous les changements notables de `phil/benefit-deliverables` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.2.0-alpha - 2026-12-18
+
+`ExportFileStore` a une nouvelle méthode, `ExportJournal::record()` reçoit chaque export deux fois, et
+`ExportRecord` a un statut.
+
+### Modifié
+
+- `ExportJournal::record()` est appelée deux fois pour un export : d'abord une réservation, sans ligne comptée, avant
+  l'écriture de son fichier, puis l'export une fois écrit, qui la remplace. Une implémentation qui insère doit
+  remplacer un enregistrement du même identifiant.
+- Un export refusé pendant l'écriture de son fichier, un avantage qui n'expédie rien ou trop de lignes, laisse sa
+  réservation dans le journal comme trace de la tentative, consignée de nouveau par `ExportJournal::record()` au statut
+  `ExportStatus::Refused`, son fichier noté effacé aussitôt ; `ExportJournal::fileErased()` n'est plus appelée pour
+  lui.
+- `LocalExportFileStore` nomme ses fichiers temporaires d'après leur export, `<id>.` et des lettres et chiffres au
+  hasard.
+
+### Ajouté
+
+- `Export\ExportStatus` et `ExportRecord::$status` : un export est `Reserved` jusqu'à l'écriture de son fichier, puis
+  `Written`, ou `Refused` s'il s'est arrêté pendant l'écriture de son fichier. Le dernier argument d'`ExportRecord` vaut
+  `Written` par défaut, pour que les enregistrements des versions antérieures se relisent comme écrits ; un journal
+  stocke `$status->value`. Seul un export écrit compte des lignes ou peut être téléchargé ; un export refusé a son
+  fichier effacé. `ExportRecord::refused()`.
+- `ShippingExports` prend `$eraseFilesOlderThanSeconds`, un jour par défaut, de la vie d'un export à 30 jours : l'âge
+  à partir duquel `purge()` efface un fichier, quoi qu'en dise le journal. Augmentez-le quand les serveurs qui partagent
+  le répertoire ne s'accordent pas sur l'heure.
+- `ExportFileStore::eraseWrittenBefore()` : efface les fichiers écrits pour la dernière fois avant un moment, avec ce
+  qu'une écriture interrompue a laissé, et donne les exports dont il a effacé le fichier. `LocalExportFileStore`
+  l'implémente.
+
+### Sécurité
+
+- Un export de livraison ne survit plus à son échéance quand le processus s'arrête entre l'écriture de son fichier et
+  son enregistrement : l'enregistrement est réservé avant l'écriture du fichier, et expire avec lui. `purge()` efface
+  aussi tout fichier plus vieux que la plus longue vie d'un export, un jour par défaut, que le journal le nomme ou non,
+  et les fichiers temporaires laissés par une écriture coupée, ceux des versions antérieures, `export-…`, compris.
+  Avant, un tel fichier restait dans le répertoire avec les adresses qu'il contenait, jamais purgé.
+- Exige `phil/spreadsheet` 0.3.0-alpha, son dernier correctif de sécurité ; les versions antérieures ne sont plus
+  acceptées.
 
 ## 0.1.2-alpha - 2026-12-16
 

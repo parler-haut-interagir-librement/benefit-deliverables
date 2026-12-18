@@ -51,6 +51,19 @@ Each export is recorded through `Contract\ExportJournal` as an `ExportRecord`: i
 and the benefit, **who asked for it and when**, **how many rows**, how many members had no address, until when its file
 is kept, and when the file was erased. The record outlives its file, as the trace of what left for a shipper.
 
+The record is reserved before the file is written, no row counted, then replaced once the file is written: an
+implementation of the journal replaces a record of the same identifier. A file whose export stopped halfway thus
+expires all the same. An export refused while its file is written keeps its reservation, recorded again with its file
+noted erased at once.
+
+`ExportRecord::$status` says where an export stands; a journal stores its value, `reserved`, `written` or `refused`:
+
+| Status | Meaning |
+|---|---|
+| `ExportStatus::Reserved` | Recorded before its file is written; one left so is an export whose process stopped halfway |
+| `ExportStatus::Written` | Its file written and its rows counted; the only status a download accepts |
+| `ExportStatus::Refused` | Stopped while its file was written, a benefit that ships nothing or too many rows for instance: no row counted, no file left |
+
 ## The signed link and the expiry
 
 The token of `ExportResult` is `<id>.<expiry>.<signature>`, the signature an HMAC-SHA256 of the identifier and the
@@ -74,13 +87,24 @@ $stream = $exports->download($token, $now);   // the file, open for reading
 $exports->purge($now);   // erases the files of the exports expired, up to 500
 ```
 
-`purge()` erases the file of each export expired and notes it in the journal. Run it from a scheduled task, every
-hour for instance. Run again, it finds nothing left.
+`purge()` erases the file of each export expired and notes it in the journal. Within the same limit, it then erases
+through `ExportFileStore::eraseWrittenBefore()` every file older than a day, whether the journal names it or not, with
+what a write cut short left behind: no file outlives its export, even one whose process stopped before recording it. Run
+it from a scheduled task, every hour for instance. Run again, it finds nothing left.
+
+The day is `$eraseFilesOlderThanSeconds`, from the life of an export, `$ttlSeconds`, to 30 days: no shorter, or the
+purge would erase files still owed to someone. Raise it when the servers that share the directory do not agree on the
+time, the file dates being those of the disk:
+
+```php
+new ShippingExports($checklist, $addresses, $journal, $files, $links, eraseFilesOlderThanSeconds: 2 * 86_400);
+```
 
 ## Where the files wait
 
-`Contract\ExportFileStore` writes, opens and erases the files. `Export\LocalExportFileStore` keeps them in a directory
-of the server as `<id>.csv`, readable by the owner only (`0600`), written to a temporary file then renamed, so that a
+`Contract\ExportFileStore` writes, opens and erases the files, and erases those written before a moment. `Export\LocalExportFileStore` keeps them in a directory
+of the server as `<id>.csv`, readable by the owner only (`0600`), written to a temporary file, `<id>.` and random
+letters and digits, then renamed, so that a
 reader never sees half a file and a failure leaves none. Keep the directory **outside the web root**: a file is handed
 out through its signed link only. An application whose servers share no disk implements the port over its own private
 storage.
