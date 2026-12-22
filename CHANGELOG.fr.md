@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=65f310638744a5eca2b04a72a130b96dc01086d976fa2e83cf6a2fff4153090b -->
+<!-- phil-dev source-sha256=dcc4313e9e64b8f178f5f5df5bf43ddba37267837ec312a70fbf019002b65c29 -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,13 @@
 Tous les changements notables de `phil/benefit-deliverables` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.2.1-alpha - 2026-12-22
+
+### Corrigé
+
+- Un export d'expédition expire après le temps prévu autour d'un changement d'heure, quand l'horloge est dans un fuseau
+  qui en a un : l'écart était d'une heure.
 
 ## 0.2.0-alpha - 2026-12-18
 
