@@ -24,6 +24,7 @@ use Phil\BenefitDeliverables\Tests\Support\InMemoryEntitlements;
 use Phil\BenefitDeliverables\Tests\Support\InMemoryFiles;
 use Phil\BenefitDeliverables\Tests\Support\InMemoryJournal;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -102,6 +103,34 @@ final class ShippingExportsTest extends TestCase
         self::assertNotSame($record->id, $this->exports()->export($this->period, 'postcard', 'staff-1', $this->at)->record->id);
     }
 
+    /**
+     * @param array<string, string> $fields
+     */
+    #[TestWith([[], 0], 'a complete address')]
+    #[TestWith([['locality' => ''], 1], 'no city')]
+    #[TestWith([['postalCode' => ''], 1], 'no postal code')]
+    #[TestWith([['postalCode' => '75001'], 1], 'the postal code of another country')]
+    #[TestWith([['givenName' => ''], 1], 'no name')]
+    #[TestWith([['givenName' => '', 'organization' => 'Engines'], 0], 'an organization')]
+    #[TestWith([['locality' => '', 'postalCode' => '75001', 'givenName' => ''], 1], 'three defects')]
+    #[TestWith([['sortingCode' => 'CEDEX'], 0], 'a field the country does not use')]
+    public function testAnIncompleteAddressIsShippedAndCounted(array $fields, int $incomplete): void
+    {
+        $complete = ['givenName' => 'Ada', 'addressLine1' => '1 rue Saint-Paul', 'locality' => 'Montréal', 'administrativeArea' => 'QC', 'postalCode' => 'H2Y 1G6'];
+        $this->addresses = new InMemoryAddresses(['m-1' => Address::of('CA', array_filter([...$complete, ...$fields], static fn (string $value): bool => '' !== $value))]);
+
+        $record = $this->exports()->export($this->period, 'postcard', 'staff-1', $this->at)->record;
+
+        self::assertSame([1, 2, $incomplete], [$record->rows, $record->withoutAddress, $record->incompleteAddresses]);
+    }
+
+    public function testEachIncompleteAddressIsCounted(): void
+    {
+        $this->addresses = new InMemoryAddresses(['m-1' => Address::of('CA', ['givenName' => 'Ada']), 'm-2' => Address::of('CA', ['givenName' => 'Bob'])]);
+
+        self::assertSame(2, $this->exports()->export($this->period, 'postcard', 'staff-1', $this->at)->record->incompleteAddresses);
+    }
+
     public function testDeliverablesDoneAreLeftOut(): void
     {
         new Checklist($this->entitlements, $this->deliveries)->markDone($this->period, 'postcard', ['m-1'], $this->at, 'staff-1');
@@ -129,6 +158,17 @@ final class ShippingExportsTest extends TestCase
         self::assertSame(501, $exports->export($this->period, 'postcard', 'staff-1', $this->at)->record->rows);
         self::assertSame([[null, 500], ['m-0500', 500]], $entitlements->pages);
         self::assertSame([500, 1], array_map(count(...), $this->addresses->reads));
+    }
+
+    public function testABenefitNamedByANumberIsShipped(): void
+    {
+        $entitlements = new InMemoryEntitlements()->owe($this->period, new Entitlement('m-1', [Benefit::of('7', 'Postcard', true)]));
+        $exports = new ShippingExports(new Checklist($entitlements, $this->deliveries), $this->addresses, $this->journal, $this->files, $this->links);
+
+        $record = $exports->export($this->period, '7', 'staff-1', $this->at)->record;
+
+        self::assertSame(1, $record->rows);
+        self::assertStringContainsString('Lovelace', $this->files->files[$record->id]);
     }
 
     public function testAnExportOfNothingHoldsItsHeadings(): void

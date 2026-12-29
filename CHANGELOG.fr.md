@@ -1,4 +1,4 @@
-<!-- phil-dev source-sha256=640c4138fd1833f5d84e55db67c74d40e040170e954554658db215f52b07ed76 -->
+<!-- phil-dev source-sha256=bd2a795b0c4e439761e79886eec6b39dacf99526d573f604b5285f8f89f7ecba -->
 # Journal des modifications
 
 [English](CHANGELOG.md)
@@ -6,6 +6,21 @@
 Tous les changements notables de `phil/benefit-deliverables` sont consignés dans ce fichier.
 
 Les mises à jour suivent les principes de [Keep a CHANGELOG](https://keepachangelog.com/).
+
+## 0.3.0-alpha - 2026-12-29
+
+### Ajouté
+
+- `ExportRecord::$incompleteAddresses` : les lignes dont l'adresse n'a pas un
+  champ que son pays demande, ou pas de nom, ou a un code postal qui n'est pas de son pays. Les lignes restent dans le
+  fichier. Un journal qui ne garde pas le nombre relit zéro : ajoutez une colonne, zéro par défaut.
+
+### Corrigé
+
+- Un avantage dont le code est un nombre, comme `7`, figure dans la liste lue pour lui seul et dans son export
+  d'expédition : il manquait aux deux sans rien dire, et la liste de tous les avantages échouait avec une `TypeError`.
+- `Checklist::markDone()` marque un membre dont l'identifiant est un nombre, comme `42` : il était laissé de côté comme
+  si rien ne lui était dû, et restait parmi ceux qu'il faut encore servir.
 
 ## 0.2.2-alpha - 2026-12-26
 
